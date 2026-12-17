@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>After School Hub – Lessons &amp; Activities</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+</head>
+<body>
+  <div id="app" v-cloak>
+
+    <!-- ===== Header with the shopping cart button ===== -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-mark"><i class="fa-solid fa-graduation-cap"></i></span>
+          <span>{{ siteName }}</span>
+        </div>
+
+        <!-- Enabled only when the cart has at least one lesson (or to go back from the cart page) -->
+        <button class="btn btn-cart" :disabled="!canToggleCart" @click="toggleCart">
+          <template v-if="showCart">
+            <i class="fa-solid fa-arrow-left"></i> Back to lessons
+          </template>
+          <template v-else>
+            <i class="fa-solid fa-cart-shopping"></i> Cart
+            <span class="badge">{{ cartCount }}</span>
+          </template>
+        </button>
+      </div>
+    </header>
+
+    <main class="container">
+      <p v-if="errorMessage" class="alert alert-error" role="alert">
+        <i class="fa-solid fa-triangle-exclamation"></i> {{ errorMessage }}
+      </p>
+
+      <!-- ===================== LESSONS PAGE ===================== -->
+      <section v-if="!showCart">
+        <div class="hero">
+          <h1>Find an after-school lesson</h1>
+          <p>Choose a lesson, add it to your cart and check out. Every lesson shows how many spaces are left.</p>
+        </div>
+
+        <!-- Search and sort controls -->
+        <div class="toolbar">
+          <label class="search">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="search" v-model="searchTerm"
+                   placeholder="Search by subject, price or spaces"
+                   aria-label="Search lessons">
+          </label>
+
+          <div class="sort">
+            <label for="sortBy">Sort by</label>
+            <select id="sortBy" v-model="sortBy">
+              <option v-for="option in sortOptions" :key="option.value" :value="option.value">
+                {{ option.label }}
+              </option>
+            </select>
+
+            <div class="order-toggle" role="radiogroup" aria-label="Sort order">
+              <label :class="{ active: sortOrder === 'asc' }">
+                <input type="radio" value="asc" v-model="sortOrder">
+                <i class="fa-solid fa-arrow-up-short-wide"></i> Ascending
+              </label>
+              <label :class="{ active: sortOrder === 'desc' }">
+                <input type="radio" value="desc" v-model="sortOrder">
+                <i class="fa-solid fa-arrow-down-wide-short"></i> Descending
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <p v-if="loading" class="status">
+          <i class="fa-solid fa-spinner fa-spin"></i>
+          Loading lessons. If the server has been asleep, this can take up to a minute.
+        </p>
+        <p v-else-if="searching" class="status">
+          <i class="fa-solid fa-spinner fa-spin"></i> Searching
+        </p>
+        <p v-else-if="sortedLessons.length === 0 && !errorMessage" class="status">
+          No lessons match "{{ searchTerm }}". Try a subject such as Math, or a price such as 100.
+        </p>
+
+        <!-- Lesson list (v-for) -->
+        <div class="lesson-grid">
+          <article class="lesson-card" v-for="lesson in sortedLessons" :key="lesson._id">
+            <div class="lesson-image">
+              <img v-if="!brokenImages[lesson._id]" :src="imageUrl(lesson)"
+                   :alt="lesson.subject" @error="onImageError(lesson)">
+              <i v-else class="fa-solid fa-book-open fallback-icon"></i>
+            </div>
+
+            <div class="lesson-body">
+              <div class="lesson-heading">
+                <h2>{{ lesson.subject }}</h2>
+                <p class="price">{{ formatPrice(lesson.price) }}</p>
+              </div>
+
+              <div class="spaces" :class="{ 'no-spaces': availableSpaces(lesson) === 0 }">
+                <p><strong>Spaces:</strong> {{ availableSpaces(lesson) }}</p>
+                <!-- One dot per space left -->
+                <span class="seats" aria-hidden="true">
+                  <span class="seat" v-for="n in availableSpaces(lesson)" :key="n"></span>
+                </span>
+              </div>
+            </div>
+
+            <div class="lesson-action">
+              <!-- Always shown, but only clickable while spaces > 0 -->
+              <button class="btn btn-primary btn-block"
+                      :disabled="availableSpaces(lesson) === 0"
+                      @click="addToCart(lesson)">
+                <i class="fa-solid fa-cart-plus"></i> Add to cart
+              </button>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ===================== CART / CHECKOUT PAGE ===================== -->
+      <section v-else class="cart-page">
+        <div class="hero hero-small">
+          <h1>Your cart</h1>
+          <p>Check your lessons, then enter your name and phone number to place the order.</p>
+        </div>
+
+        <p v-if="orderConfirmation" class="alert alert-success" role="status">
+          <i class="fa-solid fa-circle-check"></i> {{ orderConfirmation }}
+        </p>
+
+        <div class="cart-layout">
+          <!-- Cart items -->
+          <div class="panel receipt">
+            <h2>Lessons in your cart</h2>
+            <p v-if="cartItems.length === 0" class="muted">Your cart is empty. Go back to the lessons to add one.</p>
+
+            <ul class="cart-list">
+              <li v-for="item in cartItems" :key="item.lesson._id">
+                <div>
+                  <strong>{{ item.lesson.subject }}</strong>
+                  <div class="muted">
+                    {{ item.quantity }} × {{ formatPrice(item.lesson.price) }}
+                    = {{ formatPrice(item.quantity * item.lesson.price) }}
+                  </div>
+                </div>
+                <button class="btn btn-outline" @click="removeFromCart(item.lesson._id)">
+                  <i class="fa-solid fa-trash-can"></i> Remove
+                </button>
+              </li>
+            </ul>
+
+            <p v-if="cartItems.length" class="total">
+              <span>Total</span>
+              <strong>{{ formatPrice(cartTotal) }}</strong>
+            </p>
+          </div>
+
+          <!-- Checkout form -->
+          <form class="panel" @submit.prevent="checkout" novalidate>
+            <h2>Checkout</h2>
+
+            <label for="name">Name</label>
+            <input id="name" type="text" v-model="checkoutName" placeholder="Letters only"
+                   :class="{ invalid: checkoutName && !isNameValid }" autocomplete="name">
+            <small v-if="checkoutName && !isNameValid" class="error-text">Name must contain letters only.</small>
+
+            <label for="phone">Phone</label>
+            <input id="phone" type="tel" v-model="checkoutPhone" placeholder="Numbers only"
+                   :class="{ invalid: checkoutPhone && !isPhoneValid }" autocomplete="tel">
+            <small v-if="checkoutPhone && !isPhoneValid" class="error-text">Phone must contain numbers only.</small>
+
+            <!-- Always shown, but only enabled once name and phone are valid -->
+            <button type="submit" class="btn btn-primary btn-block" :disabled="!canCheckout">
+              <i class="fa-solid" :class="submitting ? 'fa-spinner fa-spin' : 'fa-check'"></i>
+              {{ submitting ? 'Placing order' : 'Checkout' }}
+            </button>
+          </form>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">After School Hub, CST3144 Full Stack Development coursework, built with Vue.js, Express.js and MongoDB.</footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
